@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "epidbot-discord"
+version = "0.1.0"
+description = "Discord app for EpidBot"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "aiosqlite>=0.20",
+    "aiohttp>=3.10,<4",
+    "cryptography>=44",
+    "discord.py>=2.7.1,<3",
+    "pydantic-settings>=2.7",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+    "ty>=0.0.1a5",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["epidbot_discord"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Translation tables: one natural-language sentence per line reads best.
+"epidbot_discord/i18n.py" = ["E501"]
+"epidbot_discord/commands_locale.py" = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ty.src]
+include = ["epidbot_discord"]
