@@ -1,0 +1,37 @@
+# What `docker build` does not need.
+.git/
+.github/
+.gitignore
+.zcode/
+.v2c/
+.video_agent/
+
+# The environment file holds secrets; compose passes it in at runtime.
+.env
+.env.*
+!.env.example
+
+# Local state belongs in the volume, not in the image.
+data/
+
+# Built and reinstalled inside the image.
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Development only.
+tests/
+.python-version
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+__pycache__/
+*.py[cod]
+
+# The image itself.
+Dockerfile
+docker-compose.yml
+AGENTS.md

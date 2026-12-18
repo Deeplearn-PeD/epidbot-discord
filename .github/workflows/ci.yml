@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint
+        run: uv run ruff check . && uv run ruff format --check .
+
+      - name: Type check
+        run: uv run ty check epidbot_discord
+
+      # No network needed: tests run against an in-process fake EpidBot.
+      - name: Test
+        run: uv run pytest -q --cov=epidbot_discord --cov-report=term-missing
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t epidbot-discord:ci .
+
+      - name: The command-line tools work in the image
+        run: |
+          docker run --rm epidbot-discord:ci python -m epidbot_discord --version
+          docker run --rm epidbot-discord:ci python -m epidbot_discord genkey
