@@ -28,6 +28,8 @@ import aiohttp
 from yarl import URL
 
 from .errors import (
+    WS_CLOSE_FORBIDDEN,
+    WS_CLOSE_UNAUTHORIZED,
     EpidBotError,
     EpidBotTimeoutError,
     EpidBotTransportError,
@@ -71,6 +73,9 @@ _PRE_TURN_NOISE = frozenset({"cancelled", "turn_interrupted", "clarification_req
 _CLOSED_TYPES = frozenset(
     {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED}
 )
+
+#: Handshake HTTP statuses that mean what the post-handshake close codes mean.
+_HANDSHAKE_CLOSE_CODES = {401: WS_CLOSE_UNAUTHORIZED, 403: WS_CLOSE_FORBIDDEN}
 
 
 def _as_int(value: object) -> int | None:
@@ -149,8 +154,9 @@ class StreamTurn(ChatTurn):
         try:
             await self._ws.send_json(frame)
         except (aiohttp.ClientError, RuntimeError) as e:
+            # ``e``'s text may carry the keyed stream URL; quote only its type.
             raise EpidBotTransportError(
-                f"Could not send {frame.get('type')} to EpidBot: {e}"
+                f"Could not send {frame.get('type')} to EpidBot ({type(e).__name__})"
             ) from e
 
     async def _read(self) -> None:
@@ -161,7 +167,8 @@ class StreamTurn(ChatTurn):
         except asyncio.CancelledError:
             raise
         except (aiohttp.ClientError, OSError, ValueError) as e:
-            await self._queue.put(EpidBotTransportError(f"Stream failed: {e}"))
+            # As in _send: the exception's text may embed the keyed URL.
+            await self._queue.put(EpidBotTransportError(f"Stream failed ({type(e).__name__})"))
         finally:
             await self._queue.put(None)
 
@@ -180,7 +187,8 @@ class StreamTurn(ChatTurn):
                     if event.terminal:
                         return
             elif msg.type is aiohttp.WSMsgType.ERROR:
-                raise EpidBotTransportError(f"Stream failed: {msg.data!r}")
+                # ``msg.data`` is an exception whose text may embed the keyed URL.
+                raise EpidBotTransportError(f"Stream failed ({type(msg.data).__name__})")
             elif msg.type in _CLOSED_TYPES:
                 raise self._closed_error(msg)
 
@@ -237,19 +245,42 @@ class WebSocketTransport:
         self._connect_timeout_s = connect_timeout_s
         self._idle_timeout_s = idle_timeout_s
 
+    def _handshake_headers(self) -> dict[str, str]:
+        """Auth headers for the upgrade request, as defence in depth.
+
+        Which credential the stream gate reads has varied across EpidBot
+        deployments, so the key travels in the headers *and* in the query.
+        A refusal still maps by HTTP status or close code.
+        """
+        return {
+            "X-API-Key": self._api_key,
+            "Authorization": f"Bearer {self._api_key}",
+        }
+
     @asynccontextmanager
     async def turn(self, request: TurnRequest) -> AsyncGenerator[StreamTurn]:
         try:
             async with asyncio.timeout(self._connect_timeout_s):
                 ws = await self._http.ws_connect(
                     self._stream_url.update_query(api_key=self._api_key),
+                    headers=self._handshake_headers(),
                     timeout=aiohttp.ClientWSTimeout(ws_close=10.0),  # ty: ignore[unknown-argument]  # attrs
                     heartbeat=20.0,
                 )
         except TimeoutError as e:
             raise EpidBotTimeoutError("Timed out connecting to the EpidBot stream") from e
+        except aiohttp.WSServerHandshakeError as e:
+            # A reverse proxy or EpidBot itself refuses the key or the account
+            # here. aiohttp's text for this error carries the URL, which
+            # embeds the API key: map the status, never stringify the error.
+            close_code = _HANDSHAKE_CLOSE_CODES.get(e.status)
+            if close_code is not None:
+                raise error_from_ws_close(close_code, None) from e
+            raise EpidBotTransportError(f"EpidBot refused the stream (HTTP {e.status})") from e
         except aiohttp.ClientError as e:
-            raise EpidBotTransportError(f"Could not open the EpidBot stream: {e}") from e
+            raise EpidBotTransportError(
+                f"Could not open the EpidBot stream ({type(e).__name__})"
+            ) from e
 
         turn = StreamTurn(ws, request, idle_timeout_s=self._idle_timeout_s)
         try:

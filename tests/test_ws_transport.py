@@ -29,6 +29,13 @@ async def test_turn_streams_events_until_complete(fake, client):
     assert events[-1].terminal
 
 
+async def test_the_key_travels_in_the_handshake_headers(fake, client):
+    """The deployed API authenticates the upgrade itself, by header."""
+    await collect(client)
+    sent = {name.lower(): value for name, value in fake.ws_handshakes[-1].items()}
+    assert sent == {"x-api-key": fake.key, "authorization": f"Bearer {fake.key}"}
+
+
 async def test_start_frame(fake, client):
     await collect(client, TurnRequest(message="oi", session_id=3, locale="pt-BR"))
     assert fake.ws_inbox == [
@@ -162,6 +169,25 @@ async def test_refused_handshake_maps_to_typed_error(http, overrides, expected):
             await collect(client)
     finally:
         await fake.stop()
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), [(401, EpidBotAuthError), (403, EpidBotAccessError)]
+)
+async def test_an_http_refusal_at_the_handshake_is_typed(fake, client, status, expected):
+    """Production rejects bad keys at the HTTP level, not with a close code."""
+    fake.ws_handshake_status = status
+    with pytest.raises(expected) as refused:
+        await collect(client)
+    assert fake.key not in str(refused.value)  # the keyed URL never reaches a message
+
+
+async def test_an_http_handshake_failure_of_any_other_kind_stays_keyless(fake, client):
+    fake.ws_handshake_status = 503
+    with pytest.raises(EpidBotTransportError) as failed:
+        await collect(client)
+    assert fake.key not in str(failed.value)
+    assert "HTTP 503" in str(failed.value)
 
 
 async def test_unexpected_close_mid_turn_is_a_transport_error(fake, client):

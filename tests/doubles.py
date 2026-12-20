@@ -242,5 +242,6 @@ class FakeAttachment:
         return self._data
 
 
-def user(user_id: int) -> SimpleNamespace:
-    return SimpleNamespace(id=user_id, mention=f"<@{user_id}>", bot=False)
+def user(user_id: int) -> FakeUser:
+    """A user with an inbox, the way ``say()`` and ``launch_turn()`` expect."""
+    return FakeUser(user_id)

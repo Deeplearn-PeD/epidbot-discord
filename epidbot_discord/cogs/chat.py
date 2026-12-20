@@ -12,12 +12,12 @@ from ..i18n import tr
 from ..store.repository import THREAD as THREAD_KIND
 from .support import (
     THREAD_ARCHIVE_MINUTES,
-    USER_MENTIONS,
     Launch,
     can_open_thread,
     conversation_key,
     launch_turn,
     not_linked_text,
+    say,
     thread_name,
 )
 
@@ -58,14 +58,15 @@ class ChatCog(commands.Cog):
             # A thread the bot opened is one person's conversation; whoever
             # else posts in it is told how to start their own (once in a while).
             if self._within_cooldown(user.id):
-                await channel.send(
+                await say(
+                    channel,
+                    user,
                     tr(
                         services.ui_locale_for(user.id),
                         "user.not_owner",
                         owner=f"<@{min(thread_owners)}>",
                     ),
                     reference=message,
-                    allowed_mentions=USER_MENTIONS,
                 )
             return
         key = conversation_key(channel, user.id)
@@ -75,20 +76,21 @@ class ChatCog(commands.Cog):
             return
 
         if trigger.kind == MENTION and not trigger.prompt and not trigger.images:
-            await message.channel.send(
+            await say(
+                message.channel,
+                user,
                 tr(services.ui_locale_for(user.id), "ask.no_content"),
                 reference=message,
-                allowed_mentions=discord.AllowedMentions.none(),
             )
             return
 
-        key = conversation_key(channel, user.id)
         if await services.credential_for(user.id) is None:
             # Checked before a thread is opened: there is nothing to answer in it.
-            await channel.send(
+            await say(
+                channel,
+                user,
                 not_linked_text(user.mention, key, services.ui_locale_for(user.id)),
                 reference=message,
-                allowed_mentions=USER_MENTIONS,
             )
             return
 

@@ -10,7 +10,7 @@ from ..epidbot import EpidBotError
 from ..i18n import tr
 from ..services import TurnDraft
 from ..store.repository import CHANNEL, DM, THREAD, ConversationKey
-from ..ui import ChannelPoster, EphemeralPoster, masked
+from ..ui import ChannelPoster, EphemeralPoster, FallbackPoster, masked
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +82,41 @@ def not_linked_text(user_mention: str, key: ConversationKey, locale: str | None)
     return tr(locale, "not_linked", mention=mention).lstrip()
 
 
+async def say(
+    channel: discord.abc.Messageable,
+    user: discord.User | discord.Member,
+    text: str,
+    *,
+    reference: discord.Message | None = None,
+) -> None:
+    """Post in ``channel``; when Discord refuses, try the user's direct messages.
+
+    Slash commands reach the bot even in channels it cannot post in, so a
+    muted channel would otherwise swallow a notice without a word to whoever
+    asked. A DM still works unless the user turned those off.
+    """
+    try:
+        if reference is not None:
+            await channel.send(text, reference=reference, allowed_mentions=USER_MENTIONS)
+        else:
+            await channel.send(text, allowed_mentions=USER_MENTIONS)
+        return
+    except discord.HTTPException as error:
+        logger.warning(
+            "Could not post in %s (%s); trying a direct message",
+            getattr(channel, "mention", None) or getattr(channel, "id", "?"),
+            error,
+        )
+    create_dm = getattr(user, "create_dm", None)
+    if create_dm is None:  # plain stand-ins in tests
+        return
+    try:
+        dm_channel = await create_dm()
+        await dm_channel.send(text, allowed_mentions=USER_MENTIONS)
+    except discord.HTTPException as error:
+        logger.warning("Could not reach the user by direct message either: %s", error)
+
+
 async def tell(launch: Launch, text: str, *, ephemeral_fallback: bool = True) -> None:
     """Say something to the user: privately if possible, else in the target."""
     interaction = launch.ephemeral_interaction
@@ -94,10 +129,7 @@ async def tell(launch: Launch, text: str, *, ephemeral_fallback: bool = True) ->
             return
         except discord.HTTPException:
             return
-    try:
-        await launch.target.send(text, allowed_mentions=USER_MENTIONS)
-    except discord.HTTPException as error:
-        logger.warning("Could not deliver a message to the user: %s", error)
+    await say(launch.target, launch.user, text)
 
 
 async def launch_turn(bot, launch: Launch) -> LaunchResult:
@@ -113,6 +145,12 @@ async def launch_turn(bot, launch: Launch) -> LaunchResult:
 
     images: list[str] = []
     skipped = launch.skipped_attachments
+    unsupported = launch.attachments and services.settings.epidbot_chat_transport == "rest"
+    if unsupported:
+        # The REST transport cannot carry images; the notice below says so
+        # instead of the turn dying halfway with an obscure error.
+        skipped += len(launch.attachments)
+        launch.attachments = ()
     if launch.attachments:
         client = services.client_for(credential.api_key)
         for attachment in launch.attachments:
@@ -131,7 +169,10 @@ async def launch_turn(bot, launch: Launch) -> LaunchResult:
     if launch.ephemeral_interaction is not None:
         poster = EphemeralPoster(launch.ephemeral_interaction)
     else:
-        poster = ChannelPoster(launch.target, locale)
+        # If the channel refuses to carry the conversation, the user's inbox
+        # still works; the poster switches there at Discord's first refusal.
+        inbox = ChannelPoster(await user.create_dm(), locale)
+        poster = FallbackPoster(ChannelPoster(launch.target, locale), inbox)
     draft = TurnDraft(
         user_id=user.id,
         key=launch.key,
@@ -146,7 +187,8 @@ async def launch_turn(bot, launch: Launch) -> LaunchResult:
     if outcome.state == "rejected":
         await poster.send(outcome.message)
     elif skipped:
-        await poster.send(tr(locale, "ask.attachments_skipped", count=skipped))
+        reason = "ask.attachments_unsupported" if unsupported else "ask.attachments_skipped"
+        await poster.send(tr(locale, reason, count=skipped))
     return LaunchResult(outcome.state, skipped, outcome.position)
 
 
@@ -158,6 +200,7 @@ __all__ = [
     "launch_turn",
     "masked",
     "not_linked_text",
+    "say",
     "tell",
     "thread_name",
 ]

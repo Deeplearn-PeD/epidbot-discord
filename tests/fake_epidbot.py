@@ -113,6 +113,8 @@ class FakeEpidBot:
         self.requests: list[tuple[str, str, Any]] = []
         #: Every frame received over the stream, across turns.
         self.ws_inbox: list[dict[str, Any]] = []
+        #: Auth headers of each stream handshake, for asserting how we auth.
+        self.ws_handshakes: list[dict[str, str]] = []
         self.sessions: dict[int, dict[str, Any]] = {}
         self.uploads: list[dict[str, Any]] = []
         #: Frames sent right after the stream handshake, before ``start``.
@@ -122,6 +124,9 @@ class FakeEpidBot:
         self.on_turn: TurnScript = default_script
         #: When set, every stream is refused with this WebSocket close code.
         self.ws_close_code: int | None = None
+        #: When set, the stream endpoint answers with this HTTP status instead
+        #: of upgrading (what a reverse proxy or EpidBot may do).
+        self.ws_handshake_status: int | None = None
         #: The bot token Discord's stand-in accepts (see ``discord_identity``).
         self.discord_token = "discord-token"
         #: REST chat job: final state after ``rest_delay_s`` seconds.
@@ -391,12 +396,30 @@ class FakeEpidBot:
     # -- WebSocket ----------------------------------------------------------
 
     async def _stream(self, request: web.Request) -> web.StreamResponse:
+        self.ws_handshakes.append(
+            {
+                name: value
+                for name, value in request.headers.items()
+                if name.lower() in ("x-api-key", "authorization")
+            }
+        )
+        if self.ws_handshake_status is not None:
+            return web.json_response(
+                {"detail": "Invalid or expired authentication"}, status=self.ws_handshake_status
+            )
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         if self.ws_close_code is not None:
             await ws.close(code=self.ws_close_code, message=b"Refused by the test")
             return ws
-        if request.query.get("api_key") != self.key:
+        # The client sends the key as headers and as a query parameter;
+        # EpidBot deployments differ in which one they read. Accept either.
+        key = (
+            request.headers.get("X-API-Key")
+            or request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+            or request.query.get("api_key")
+        )
+        if key != self.key:
             await ws.close(code=4001, message=b"Authentication required")
             return ws
         if not self.api_enabled:

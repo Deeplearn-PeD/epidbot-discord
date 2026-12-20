@@ -8,12 +8,16 @@ this one interface.
 
 import contextlib
 import io
+import logging
+from collections.abc import Awaitable
 from datetime import timedelta
 from typing import Any, Protocol
 
 import discord
 
 from ..render.answer import FilePayload
+
+logger = logging.getLogger(__name__)
 
 #: Identifies the status message of a turn: a ``Message`` for channels, the
 #: original response of an ``Interaction`` for ephemeral replies.
@@ -196,6 +200,98 @@ class EphemeralPoster:
         await ref.edit(content=None, embed=embed, view=view)
 
 
+class FallbackPoster:
+    """Posts through ``primary``; the first refusal switches everything to ``fallback``.
+
+    Slash commands reach the bot even in channels it cannot post in, so a
+    muted channel would otherwise hide an entire turn — progress, questions
+    and answer alike. Delivery never raises: when even the fallback refuses,
+    the message is dropped with a warning and the turn continues.
+    """
+
+    def __init__(self, primary: Poster, fallback: Poster) -> None:
+        self._primary = primary
+        self._fallback = fallback
+        self._active: Poster = primary
+
+    @property
+    def locale(self) -> str | None:
+        return self._active.locale
+
+    @property
+    def switched(self) -> bool:
+        return self._active is self._fallback
+
+    async def _switch(self) -> None:
+        if self._active is self._primary:
+            logger.warning("Discord refuses this conversation's channel; using the fallback")
+            self._active = self._fallback
+
+    async def send_status(self, embed: discord.Embed) -> StatusRef:
+        try:
+            return await self._active.send_status(embed)
+        except discord.HTTPException:
+            await self._switch()
+            return await self._deliver(self._fallback.send_status(embed))
+
+    async def edit_status(self, ref: StatusRef, embed: discord.Embed) -> None:
+        try:
+            await self._active.edit_status(ref, embed)
+        except discord.HTTPException:
+            await self._switch()
+            await self._quietly(self._fallback.edit_status(ref, embed))
+
+    async def clear_status(self, ref: StatusRef) -> None:
+        try:
+            await self._active.clear_status(ref)
+        except discord.HTTPException:
+            await self._switch()
+            await self._quietly(self._fallback.clear_status(ref))
+
+    async def send(
+        self,
+        content: str = "",
+        *,
+        embed: discord.Embed | None = None,
+        files: list[FilePayload] | None = None,
+        view: discord.ui.View | None = None,
+    ) -> StatusRef:
+        try:
+            return await self._active.send(content, embed=embed, files=files, view=view)
+        except discord.HTTPException:
+            await self._switch()
+            return await self._deliver(
+                self._fallback.send(content, embed=embed, files=files, view=view)
+            )
+
+    async def edit_message(
+        self,
+        ref: StatusRef,
+        *,
+        embed: discord.Embed,
+        view: discord.ui.View | None = None,
+    ) -> None:
+        try:
+            await self._active.edit_message(ref, embed=embed, view=view)
+        except discord.HTTPException:
+            await self._switch()
+            await self._quietly(self._fallback.edit_message(ref, embed=embed, view=view))
+
+    async def _deliver(self, sending: Awaitable[StatusRef]) -> StatusRef:
+        """Try the fallback; when even it refuses, give up with a warning."""
+        try:
+            return await sending
+        except discord.HTTPException as error:
+            logger.warning("Discord refuses the fallback too; message not delivered: %s", error)
+            return None
+
+    async def _quietly(self, sending: Awaitable[None]) -> None:
+        try:
+            await sending
+        except discord.HTTPException as error:
+            logger.warning("Fallback update failed: %s", error)
+
+
 def interaction_locale(interaction: discord.Interaction) -> str | None:
     """The invoking user's locale as a string such as ``pt-BR``."""
     locale = interaction.locale
@@ -205,6 +301,7 @@ def interaction_locale(interaction: discord.Interaction) -> str | None:
 __all__ = [
     "ChannelPoster",
     "EphemeralPoster",
+    "FallbackPoster",
     "Poster",
     "StatusRef",
     "TOKEN_LIFETIME",

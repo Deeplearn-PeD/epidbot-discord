@@ -228,6 +228,16 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Skipped {count} attachment(s): only images up to 10 MB are accepted.",
         "pt-BR": "{count} anexo(s) ignorado(s): só imagens de até 10 MB são aceitas.",
     },
+    "ask.attachments_unsupported": {
+        "en": (
+            "Skipped {count} attachment(s): the current transport (rest) can't "
+            "carry images. Switch to ws to attach them."
+        ),
+        "pt-BR": (
+            "{count} anexo(s) ignorado(s): o transporte atual (rest) não pode "
+            "carregar imagens. Volte para ws para anexá-las."
+        ),
+    },
     # -- commands ----------------------------------------------------------
     "cmd.new.done": {
         "en": "Started a new EpidBot session. Your next message starts fresh.",

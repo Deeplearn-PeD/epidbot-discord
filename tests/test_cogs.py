@@ -668,3 +668,57 @@ async def test_no_guide_where_the_bot_may_not_speak_or_serve(services):
     stranger = joined()
     await EventsCog(bot_for(services, allowed=lambda guild: False)).on_guild_join(stranger)
     assert stranger.system_channel.sent == []
+
+
+async def test_a_channel_the_bot_cannot_post_in_is_not_a_dead_end(services, fake):
+    """Slash commands reach the bot even where it may not post; the notice follows by DM."""
+    channel = FakeTextChannel(5)
+    channel.guild = guild()
+
+    class Refused(discord.HTTPException):
+        def __init__(self) -> None:
+            Exception.__init__(self, "Missing Access")
+
+    async def refuse(*args: object, **kwargs: object) -> None:
+        raise Refused()
+
+    channel.send = refuse  # type: ignore[method-assign]
+    asker = user(1)
+    asker.dm = FakeDM()
+
+    async def create_dm() -> FakeDM:
+        return asker.dm
+
+    asker.create_dm = create_dm
+
+    # A plain mention in a muted channel …
+    message = Incoming(f"<@{BOT}> hi", channel=channel, guild=channel.guild, mentions=[BOT])
+    message.author = asker
+    await ChatCog(bot_for(services)).on_message(message)
+    assert channel.sent == []
+    assert asker.dm.texts == [f"<@1> {NOT_LINKED_CONVERSATION}"]
+    assert fake.ws_inbox == []
+
+    # … and the slash command: the thread cannot be opened either, the ack still worked.
+    actor = interaction(channel, guild=channel.guild)
+    await run(CommandsCog(bot_for(services)).ask_command, actor, prompt="hi")
+    assert actor.response.messages == [("On it — answering here.", True)]
+    assert channel.sent == []
+    assert asker.dm.texts[-1] == f"<@1> {NOT_LINKED_CONVERSATION}"
+
+
+async def test_rest_mode_cannot_carry_images_and_says_so(services, fake):
+    """In rest mode the attachments are declined up front, not lost mid-turn."""
+    services.settings.epidbot_chat_transport = "rest"
+    await services.accounts.link(1, fake.key)
+    dm = FakeDM(100)
+
+    await ChatCog(bot_for(services)).on_message(
+        Incoming("look", channel=dm, attachments=[FakeAttachment(), FakeAttachment("b", "b.png")])
+    )
+    assert await until(lambda: "Done." in text_posted(dm))
+    assert fake.uploads == []  # never uploaded: EpidBot was not asked for nothing
+    assert (
+        "Skipped 2 attachment(s): the current transport (rest) can't carry images."
+        in text_posted(dm)
+    )

@@ -6,6 +6,7 @@ from .messages import describe_error
 from .poster import (
     ChannelPoster,
     EphemeralPoster,
+    FallbackPoster,
     Poster,
     StatusRef,
     interaction_locale,
@@ -18,6 +19,7 @@ __all__ = [
     "ClarificationView",
     "DiscordTurnSink",
     "EphemeralPoster",
+    "FallbackPoster",
     "LinkModal",
     "Poster",
     "StatusRef",

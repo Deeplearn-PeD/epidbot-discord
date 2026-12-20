@@ -11,7 +11,7 @@ from epidbot_discord.cogs.commands import build_status_embed
 from epidbot_discord.cogs.support import Launch, launch_turn
 from epidbot_discord.epidbot import SESSION_PREFIX
 from epidbot_discord.i18n import tr
-from epidbot_discord.store.repository import DM, EPHEMERAL, THREAD, ConversationKey
+from epidbot_discord.store.repository import CHANNEL, DM, EPHEMERAL, THREAD, ConversationKey
 
 PLOT = "/api/v1/sessions/plots/p1.png"
 
@@ -340,6 +340,38 @@ async def test_a_private_answer_that_waited_too_long_arrives_by_dm(services, fak
     assert await until(lambda: any(sent["content"] for sent in interaction.user.dm.sent))
     assert "Dengue cases are **rising**." in interaction.user.dm.sent[-1]["content"]
     assert interaction.followup.sent == [] and channel.sent == []  # still nobody else's business
+
+
+async def test_a_muted_channel_degrades_to_the_user_s_dm(services, fake):
+    """When Discord refuses every post, the turn still reaches whoever asked."""
+    await linked(services, fake)
+    channel = FakeChannel(100)
+
+    class Refused(discord.HTTPException):
+        def __init__(self) -> None:
+            Exception.__init__(self, "Missing Access")
+
+    async def refuse(*args: object, **kwargs: object) -> None:
+        raise Refused()
+
+    channel.send = refuse  # type: ignore[method-assign]
+    asker = user(1)
+
+    result = await launch_turn(
+        type("Bot", (), {"services": services})(),
+        Launch(
+            user=asker,
+            prompt="hello",
+            target=channel,
+            key=ConversationKey(CHANNEL, 100, 1),
+            ui_locale="en",
+            answer_locale="en",
+        ),
+    )
+    assert result.state == "started"
+    assert await until(lambda: said(asker.dm, "Dengue cases are **rising**."))
+    assert channel.sent == []  # nothing was posted where it cannot go
+    assert await services.repo.list_inflight() == []
 
 
 # -- status, history and restarts --------------------------------------------

@@ -1,6 +1,7 @@
 """The ``/epidbot`` command family."""
 
 import io
+import logging
 from typing import override
 
 import discord
@@ -24,6 +25,8 @@ from .support import (
 )
 
 _ASK_COLOR = discord.Colour.blurple()
+
+logger = logging.getLogger(__name__)
 
 #: Values of ``/epidbot locale``; ``auto`` follows the user's Discord language.
 LOCALES: dict[str, str] = {
@@ -146,24 +149,28 @@ class CommandsCog(commands.Cog):
                 and home is not None
                 and await can_open_thread(home, interaction.guild.me if interaction.guild else None)
             ):
-                echo = await home.send(
-                    embed=discord.Embed(
-                        title=tr(locale, "ask.echo_title", mention=user.mention),
-                        description=prompt[:4096],
-                        color=_ASK_COLOR,
+                try:
+                    echo = await home.send(
+                        embed=discord.Embed(
+                            title=tr(locale, "ask.echo_title", mention=user.mention),
+                            description=prompt[:4096],
+                            color=_ASK_COLOR,
+                        )
                     )
-                )
-                thread = await home.create_thread(
-                    name=thread_name(prompt),
-                    message=echo,
-                    type=discord.ChannelType.public_thread,
-                    auto_archive_duration=THREAD_ARCHIVE_MINUTES,
-                )
-                target = thread
-                key = conversation_key(thread, user.id)
-                await interaction.edit_original_response(
-                    content=tr(locale, "ask.ack_thread", thread=thread.mention)
-                )
+                    thread = await home.create_thread(
+                        name=thread_name(prompt),
+                        message=echo,
+                        type=discord.ChannelType.public_thread,
+                        auto_archive_duration=THREAD_ARCHIVE_MINUTES,
+                    )
+                except discord.HTTPException as error:
+                    logger.warning("Could not open a thread; answering here: %s", error)
+                else:
+                    target = thread
+                    key = conversation_key(thread, user.id)
+                    await interaction.edit_original_response(
+                        content=tr(locale, "ask.ack_thread", thread=thread.mention)
+                    )
         await launch_turn(
             bot,
             Launch(

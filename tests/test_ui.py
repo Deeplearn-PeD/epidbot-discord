@@ -27,6 +27,7 @@ from epidbot_discord.ui.poster import (
     TOKEN_LIFETIME,
     ChannelPoster,
     EphemeralPoster,
+    FallbackPoster,
     to_discord_files,
 )
 
@@ -302,6 +303,43 @@ async def test_ephemeral_poster_switches_to_a_dm_once_the_token_is_too_old():
     assert inbox.sent[-1]["content"] == "the answer"
     assert inbox.sent[-1]["files"][0].filename == "a.txt"
     assert aged.followup.sent == []  # nothing goes through the expired token
+
+
+async def test_fallback_poster_switches_to_the_dm_and_never_raises():
+    class Refused(discord.HTTPException):
+        def __init__(self) -> None:
+            Exception.__init__(self, "Missing Access")
+
+    def make_refuser():
+        calls: list[int] = []
+        channel = FakeChannel()
+
+        async def refuse(*args: object, **kwargs: object) -> None:
+            calls.append(1)
+            raise Refused()
+
+        channel.send = refuse
+        return channel, calls
+
+    muted, attempts = make_refuser()
+    inbox = FakeChannel()
+    poster = FallbackPoster(ChannelPoster(muted, "en"), ChannelPoster(inbox, "en"))
+
+    ref = await poster.send_status(discord.Embed(title="Thinking…"))
+    assert inbox.sent[0]["embed"].title == "Thinking…" and len(attempts) == 1
+    assert poster.switched
+
+    await poster.send("the answer")
+    assert inbox.sent[-1]["content"] == "the answer" and len(attempts) == 1  # the switch is sticky
+    await poster.edit_status(ref, discord.Embed(title="x"))
+    await poster.clear_status(ref)
+
+    # When even the fallback refuses, delivery is dropped instead of raised.
+    muted_too, _ = make_refuser()
+    also_muted, _ = make_refuser()
+    dead = FallbackPoster(ChannelPoster(muted_too, "en"), ChannelPoster(also_muted, "en"))
+    assert await dead.send("x") is None
+    assert await dead.send_status(discord.Embed(title="y")) is None
 
 
 # -- strings and the command tree -------------------------------------------
