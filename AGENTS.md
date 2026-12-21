@@ -141,3 +141,21 @@ await until(lambda: said(channel, "Dengue cases"))  # eventually, within 5 s
   honours; comments say *why*, especially next to a Discord or EpidBot limit.
 - The README is for people running and using the bot; this file is for whoever
   changes it.
+
+## graphify
+
+This project has a knowledge graph at `graphify-out/` (gitignored; rebuilt with
+`graphify extract .`).
+
+- When `graphify-out/graph.json` exists, run `graphify query "<question>"` before
+  the first grep, search or source-file read for a codebase question, and put this
+  rule in every subagent prompt that explores code. Read raw files only for lines
+  the graph or an earlier read already located. `graphify path "<A>" "<B>"` for
+  relationships, `graphify explain "<concept>"` for focused concepts, and
+  `graphify def|callers|callees NAME` for file:line lookups.
+- After modifying code, run `graphify update .` to keep the graph current
+  (AST-only, no API cost). A full semantic re-extract is
+  `graphify extract . --backend deepseek` (the auto-detected gemini backend
+  returns 400 on this repo's docs).
+- Read `graphify-out/GRAPH_REPORT.md` only for broad architecture review, or when
+  query/path/explain do not surface enough context.

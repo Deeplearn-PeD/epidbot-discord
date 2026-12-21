@@ -27,3 +27,6 @@ htmlcov/
 .v2c/
 .video_agent/
 .zcode/
+
+# graphify knowledge graph (reproducible local index)
+graphify-out/

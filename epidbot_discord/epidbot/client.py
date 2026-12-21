@@ -50,6 +50,9 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 #: GETs hitting a 429 are retried once if the server asks to wait at most this long.
 MAX_RETRY_AFTER_S = 10.0
+#: Pause before re-sending a request that died on the way (a stale keep-alive
+#: connection after the machine slept, or a brief network blip).
+RETRY_BACKOFF_S = 0.5
 
 _PLOT_BY_NAME = re.compile(r"^/api/v1/sessions/plots/([^/?#]+)$")
 _PLOT_BY_ID = re.compile(r"^/api/v1/plots/(\d+)/file$")
@@ -234,13 +237,28 @@ class EpidBotClient:
         params: dict[str, Any] | None = None,
         data: aiohttp.FormData | None = None,
     ) -> tuple[int, bytes, dict[str, str]]:
-        """One logical HTTP call; returns ``(status, body, headers)``."""
+        """One logical HTTP call; returns ``(status, body, headers)``.
+
+        A request that died on the way (DNS, refused, dropped keep-alive
+        connection) is re-sent once: GETs on any transport error — they are
+        all reads — other methods only when the request provably never left
+        (a connect error). Timeouts are never retried: EpidBot may already
+        be working on the request, and re-sending could double a chat job.
+        """
         url = self._url(path)
-        attempts = 2 if method == "GET" else 1
+        attempts = 2
         for attempt in range(attempts):
-            status, body, headers = await self._send(
-                method, url, json=json, params=params, data=data
-            )
+            try:
+                status, body, headers = await self._send(
+                    method, url, json=json, params=params, data=data
+                )
+            except EpidBotTransportError as error:
+                if attempt == attempts - 1 or not _may_retry(method, error):
+                    raise
+                cause = type(error.__cause__).__name__ if error.__cause__ else "?"
+                logger.info("EpidBot request %s %s failed (%s); retrying once", method, path, cause)
+                await asyncio.sleep(RETRY_BACKOFF_S)
+                continue
             retry_after = _retry_after(headers) if status == 429 else None
             if attempt == attempts - 1 or retry_after is None or retry_after > MAX_RETRY_AFTER_S:
                 break
@@ -312,6 +330,19 @@ def _detail_of(body: bytes) -> str:
     if detail is not None:
         return str(detail)
     return body.decode("utf-8", errors="replace")[:500]
+
+
+def _may_retry(method: str, error: EpidBotError) -> bool:
+    """Whether a failed request is safe to send again.
+
+    GETs are reads — always safe. Everything else only on a connect error,
+    which proves the request never reached EpidBot.
+    """
+    if isinstance(error, EpidBotTimeoutError):
+        return False
+    if method == "GET":
+        return True
+    return isinstance(error.__cause__, aiohttp.ClientConnectorError)
 
 
 def _retry_after(headers: dict[str, str]) -> float | None:

@@ -138,6 +138,9 @@ class FakeEpidBot:
         self.retry_after: str = "0.01"
         #: ``(method, path) -> status`` entries that fail once.
         self.fail_once: dict[tuple[str, str], int] = {}
+        #: ``(method, path)`` entries: kill the client's connection instead of
+        #: answering, once (what a stale keep-alive connection looks like).
+        self.drop_once: set[tuple[str, str]] = set()
         self._jobs: dict[str, dict[str, Any]] = {}
         self._plots: dict[str, tuple[bytes, str]] = {}
         self._plot_ids: dict[int, str] = {}
@@ -188,6 +191,11 @@ class FakeEpidBot:
 
     async def _inject(self, request: web.Request, handler: Handler) -> web.StreamResponse:
         hit = (request.method, request.path)
+        if hit in self.drop_once:
+            self.drop_once.discard(hit)
+            self.requests.append((request.method, request.path, None))
+            request.transport.abort()
+            return web.Response(status=599)  # never sent: the transport is gone
         if hit in self.rate_limit_once or hit in self.fail_once:
             # Short-circuited before the route handler can record it.
             self.requests.append((request.method, request.path, None))

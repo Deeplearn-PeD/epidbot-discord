@@ -1,14 +1,18 @@
 """REST client against the in-process fake EpidBot."""
 
+import unittest.mock
+
+import aiohttp
 import pytest
 from fake_epidbot import FakeEpidBot
 
 from epidbot_discord.epidbot import EpidBotClient, plot_path
-from epidbot_discord.epidbot.client import IMAGE_EXTENSIONS
+from epidbot_discord.epidbot.client import IMAGE_EXTENSIONS, _may_retry
 from epidbot_discord.epidbot.errors import (
     EpidBotAccessError,
     EpidBotAuthError,
     EpidBotRateLimitError,
+    EpidBotTimeoutError,
     EpidBotTransportError,
     EpidBotUpstreamError,
 )
@@ -121,7 +125,16 @@ async def test_429_with_long_retry_after_is_raised_without_retrying(fake, http):
     assert [r[:2] for r in fake.requests] == [("GET", "/api/v1/usage")]
 
 
-async def test_post_is_never_retried(fake, http):
+async def test_a_post_429_with_a_short_retry_after_is_retried(fake, http):
+    """A 429 means EpidBot did not process the request, so re-sending is safe."""
+    fake.rate_limit_once.add(("POST", "/api/v1/sessions"))
+    session_id = await _client(fake, http).create_session("x")
+    assert session_id > 0
+    assert [r[:2] for r in fake.requests] == [("POST", "/api/v1/sessions")] * 2
+
+
+async def test_a_post_429_with_a_long_retry_after_is_raised_without_retrying(fake, http):
+    fake.retry_after = "120"
     fake.rate_limit_once.add(("POST", "/api/v1/sessions"))
     with pytest.raises(EpidBotRateLimitError):
         await _client(fake, http).create_session("x")
@@ -148,3 +161,84 @@ async def test_server_error_maps_to_upstream(fake, http):
 )
 def test_plot_path_normalizes_refs(ref, expected):
     assert plot_path(ref) == expected
+
+
+async def test_a_get_survives_a_dropped_connection(fake, http):
+    """A stale keep-alive connection (machine slept) retries once and succeeds."""
+    fake.drop_once.add(("GET", "/api/v1/usage"))
+    usage = await _client(fake, http).usage()
+    assert usage["quota"]["plan"] == "pro"
+    assert [r[:2] for r in fake.requests] == [("GET", "/api/v1/usage")] * 2
+
+
+async def test_a_post_through_a_dropped_connection_is_not_retried(fake, http):
+    """A mid-connection drop may have delivered the POST: never re-send it."""
+    fake.drop_once.add(("POST", "/api/v1/sessions"))
+    with pytest.raises(EpidBotTransportError):
+        await _client(fake, http).create_session("x")
+    assert [r[:2] for r in fake.requests] == [("POST", "/api/v1/sessions")]
+
+
+async def test_a_post_that_never_left_is_retried(fake, http):
+    """A connect error proves EpidBot saw nothing: safe to send again."""
+
+    class FlakyHTTP:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def request(self, *args: object, **kwargs: object) -> object:
+            self.calls += 1
+            if self.calls == 1:
+                raise NeverLeft()
+            return _ok_response()
+
+    class _Resp:
+        status = 200
+        headers: dict = {}
+
+        async def read(self) -> bytes:
+            return b'{"id": 7}'
+
+        async def __aenter__(self) -> "_Resp":
+            return self
+
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
+
+    def _ok_response() -> "_Resp":
+        return _Resp()
+
+    http = FlakyHTTP()
+    client = _client(fake, http)  # type: ignore[arg-type]
+    await client.create_session("x")
+    assert http.calls == 2
+
+
+async def test_timeouts_are_never_retried(fake, client):
+    """EpidBot may already be working on it; re-sending could double a job."""
+    with (
+        unittest.mock.patch.object(client, "_send", side_effect=EpidBotTimeoutError("slow")),
+        pytest.raises(EpidBotTimeoutError),
+    ):
+        await client.usage()
+
+
+class NeverLeft(aiohttp.ClientConnectorError):
+    """The connect error aiohttp raises for refused/DNS, minus attrs plumbing."""
+
+    def __init__(self) -> None:
+        pass
+
+    def __str__(self) -> str:
+        return "connection refused"
+
+
+def test_only_safe_resends_are_retried():
+    never_left = EpidBotTransportError("never left")
+    never_left.__cause__ = NeverLeft()
+
+    assert not _may_retry("GET", EpidBotTimeoutError("slow"))
+    assert not _may_retry("POST", EpidBotTimeoutError("slow"))
+    assert _may_retry("GET", EpidBotTransportError("reset"))  # a read: always safe
+    assert not _may_retry("POST", EpidBotTransportError("reset"))  # may have arrived
+    assert _may_retry("POST", never_left)  # provably never reached EpidBot
