@@ -133,6 +133,12 @@ class TurnCoordinator:
         try:
             session_id = await services.conversations.session_for(draft.key, client, draft.prompt)
         except EpidBotError as error:
+            logger.warning(
+                "Turn for %s rejected: %s (%s)",
+                conversation_id(draft.key),
+                error,
+                type(error).__name__,
+            )
             return StartOutcome("rejected", message=describe_error(error, draft.ui_locale))
 
         draft = await self._announce_if_busy(draft, account_id)

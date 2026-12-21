@@ -1,11 +1,15 @@
 """The form that collects a user's EpidBot API key."""
 
+import logging
+
 import discord
 
 from ..core.accounts import AccountLinkError
 from ..i18n import tr
 
 KEY_MIN, KEY_MAX = 8, 200
+
+logger = logging.getLogger(__name__)
 
 
 class LinkModal(discord.ui.Modal):
@@ -34,6 +38,12 @@ class LinkModal(discord.ui.Modal):
         try:
             credential, warning = await self._accounts.link(self._user_id, key)
         except AccountLinkError as refused:
+            logger.warning(
+                "Link refused for user %s: %s (%s)",
+                self._user_id,
+                refused.detail or refused.reason,
+                refused.reason,
+            )
             await interaction.response.send_message(
                 refused_text(refused.reason, locale), ephemeral=True
             )

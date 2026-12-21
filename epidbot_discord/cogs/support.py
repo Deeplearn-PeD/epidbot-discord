@@ -172,7 +172,7 @@ async def launch_turn(bot, launch: Launch) -> LaunchResult:
         # If the channel refuses to carry the conversation, the user's inbox
         # still works; the poster switches there at Discord's first refusal.
         inbox = ChannelPoster(await user.create_dm(), locale)
-        poster = FallbackPoster(ChannelPoster(launch.target, locale), inbox)
+        poster = FallbackPoster(ChannelPoster(launch.target, locale), inbox, origin=launch.target)
     draft = TurnDraft(
         user_id=user.id,
         key=launch.key,

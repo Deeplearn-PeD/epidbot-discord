@@ -82,6 +82,26 @@ _STRINGS: dict[str, dict[str, str]] = {
         ),
     },
     "turn.partial": {"en": "Partial output:", "pt-BR": "Saída parcial:"},
+    "turn.not_a_member": {
+        "en": (
+            "I'm not a member of **{server}** yet, so I can't post there — "
+            "answering here. Ask a server admin to add me with the invite "
+            "link and I'll reply in the channel."
+        ),
+        "pt-BR": (
+            "Ainda não sou membro de **{server}**, então não posso postar "
+            "lá — respondo por aqui. Peça a um administrador para me "
+            "adicionar com o link de convite e respondo no canal."
+        ),
+    },
+    "turn.dm_fallback": {
+        "en": (
+            "I can't post in {channel} (missing permissions there), so I'll answer here instead."
+        ),
+        "pt-BR": (
+            "Não consigo postar em {channel} (faltam permissões lá), então respondo por aqui."
+        ),
+    },
     "turn.restarted": {
         "en": (
             "The bot restarted while this question was running, so the answer "

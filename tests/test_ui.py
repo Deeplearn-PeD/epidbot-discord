@@ -251,9 +251,19 @@ class FakeMessage:
         self.deletions += 1
 
 
+_FAKE_CHANNEL_IDS = iter(range(500, 600))
+
+
 class FakeChannel:
-    def __init__(self) -> None:
+    """Minimal channel with an id, so ``mention`` and ``origin`` behave."""
+
+    def __init__(self, channel_id: int | None = None) -> None:
+        self.id = channel_id if channel_id is not None else next(_FAKE_CHANNEL_IDS)
         self.sent: list[dict] = []
+
+    @property
+    def mention(self) -> str:
+        return f"<#{self.id}>"
 
     async def send(self, **kwargs: object) -> FakeMessage:
         message = FakeMessage()
@@ -321,12 +331,24 @@ async def test_fallback_poster_switches_to_the_dm_and_never_raises():
         channel.send = refuse
         return channel, calls
 
-    muted, attempts = make_refuser()
+    muted = FakeChannel(7)
+    attempts: list[int] = []
+
+    async def refuse(*args: object, **kwargs: object) -> None:
+        attempts.append(1)
+        raise Refused()
+
+    muted.send = refuse
     inbox = FakeChannel()
-    poster = FallbackPoster(ChannelPoster(muted, "en"), ChannelPoster(inbox, "en"))
+    poster = FallbackPoster(ChannelPoster(muted, "en"), ChannelPoster(inbox, "en"), origin=muted)
+    poster._origin.guild = SimpleNamespace(id=1, me=SimpleNamespace(id=7))  # a server we joined
 
     ref = await poster.send_status(discord.Embed(title="Thinking…"))
-    assert inbox.sent[0]["embed"].title == "Thinking…" and len(attempts) == 1
+    # The first DM says why the conversation moved...
+    notice = inbox.sent[0]["content"] or ""
+    assert "I can't post in <#7> (missing permissions there)" in notice
+    # ...then the status itself arrives.
+    assert inbox.sent[1]["embed"].title == "Thinking…" and len(attempts) == 1
     assert poster.switched
 
     await poster.send("the answer")
@@ -334,12 +356,47 @@ async def test_fallback_poster_switches_to_the_dm_and_never_raises():
     await poster.edit_status(ref, discord.Embed(title="x"))
     await poster.clear_status(ref)
 
+    # A server whose member list has no bot member is a different reason.
+    stranger_guild = SimpleNamespace(name="Mosqlimate", me=None)
+    stranger = FakeChannel(8)
+    stranger.guild = stranger_guild
+    stranger.send = refuse
+    stranger_inbox = FakeChannel()
+    stranger_poster = FallbackPoster(
+        ChannelPoster(stranger, "en"), ChannelPoster(stranger_inbox, "en"), origin=stranger
+    )
+    await stranger_poster.send_status(discord.Embed(title="Thinking…"))
+    assert "**Mosqlimate**" in (stranger_inbox.sent[0]["content"] or "")
+    assert "add me with the invite" in (stranger_inbox.sent[0]["content"] or "")
+
     # When even the fallback refuses, delivery is dropped instead of raised.
     muted_too, _ = make_refuser()
     also_muted, _ = make_refuser()
     dead = FallbackPoster(ChannelPoster(muted_too, "en"), ChannelPoster(also_muted, "en"))
     assert await dead.send("x") is None
     assert await dead.send_status(discord.Embed(title="y")) is None
+
+
+async def test_the_switch_notice_failing_never_breaks_delivery():
+    class Refused(discord.HTTPException):
+        def __init__(self) -> None:
+            Exception.__init__(self, "refused")
+
+    def make_refuser() -> FakeChannel:
+        channel = FakeChannel()
+
+        async def refuse(*args: object, **kwargs: object) -> None:
+            raise Refused()
+
+        channel.send = refuse
+        return channel
+
+    dead_everywhere = FallbackPoster(
+        ChannelPoster(make_refuser(), "en"),
+        ChannelPoster(make_refuser(), "en"),
+        origin=FakeChannel(9),
+    )
+    assert await dead_everywhere.send_status(discord.Embed(title="Thinking…")) is None
 
 
 # -- strings and the command tree -------------------------------------------

@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 import discord
 
+from ..i18n import tr
 from ..render.answer import FilePayload
 
 logger = logging.getLogger(__name__)
@@ -209,10 +210,12 @@ class FallbackPoster:
     the message is dropped with a warning and the turn continues.
     """
 
-    def __init__(self, primary: Poster, fallback: Poster) -> None:
+    def __init__(self, primary: Poster, fallback: Poster, *, origin: Any = None) -> None:
         self._primary = primary
         self._fallback = fallback
         self._active: Poster = primary
+        #: Where the conversation was asked, named in the switch notice.
+        self._origin = origin
 
     @property
     def locale(self) -> str | None:
@@ -226,6 +229,19 @@ class FallbackPoster:
         if self._active is self._primary:
             logger.warning("Discord refuses this conversation's channel; using the fallback")
             self._active = self._fallback
+            # Say why the conversation moved, so a DM answer is not a mystery.
+            with contextlib.suppress(Exception):
+                await self._fallback.send(self._why())
+
+    def _why(self) -> str:
+        """Why the conversation moved: not a member of that server, or no rights there."""
+        guild = getattr(self._origin, "guild", None)
+        if guild is not None and getattr(guild, "me", None) is None:
+            # A user-installed app receives commands in servers it never joined.
+            server = getattr(guild, "name", None) or "the server"
+            return tr(self.locale, "turn.not_a_member", server=server)
+        channel = getattr(self._origin, "mention", None) or "the channel"
+        return tr(self.locale, "turn.dm_fallback", channel=channel)
 
     async def send_status(self, embed: discord.Embed) -> StatusRef:
         try:
