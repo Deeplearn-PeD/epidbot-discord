@@ -67,7 +67,7 @@ Verified in EpidBot's source; if one changes, the consequence changes too.
 | Clarifying questions exist only on the WebSocket; the server drops them after 300 s. | `ws` is the default transport and `CLARIFICATION_TIMEOUT_S` is 280; `rest` mode gets no questions, progress or cancel. |
 | Chat needs an API key whose account has API access enabled and a verified e-mail. | Linking validates with `GET /auth/me`; every refusal is a typed error in `epidbot/errors.py` with a message in `i18n.py`. |
 | The socket also carries other sessions' events and the leftovers of a superseded turn. | `epidbot/ws_transport.py` filters them; the fake reproduces that chatter. |
-| The deployed auth layer refuses stream handshakes that lack a JWT `token` (HTTP 401) — API keys are not accepted there yet, though the API's own handler reads `?api_key=` once the socket opens. | REST is the working transport against such deployments; the WS client sends the key as headers *and* query, so it needs no change when the gate learns API keys. |
+| The production nginx forwards the WebSocket upgrade for `/api/v1/chat/stream` (location added 2026-12-22); EpidBot ≥ 2.11 reads `?api_key=` once the socket opens. Proxies that strip upgrades fail the handshake with an HTTP 404/401 before the app sees it. | `ws` is the default and works against production; `rest` is the fallback for deployments without upgrade forwarding — the client sends the key as headers *and* query either way. |
 | Sessions belong to the user and show up in the web app at `/chat/<id>`. | A conversation binds to one session named `[Discord] <title>`; answers link to it. |
 
 Discord's rules that shape the code:

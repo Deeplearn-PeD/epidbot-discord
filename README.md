@@ -243,7 +243,7 @@ All settings come from the environment or a `.env` file (the environment wins). 
 | The bot ignores plain messages inside a thread | *Message Content Intent* is off in the Developer Portal |
 | The bot answers in your DMs; the log shows `Missing Access` | It cannot view or post in that channel: give its role the permissions from setup step 1, or check the channel's permission overwrites. Until then the conversation continues in your DMs; `/epidbot link` and `/epidbot status` work anywhere — their replies are private |
 | "API access is not enabled for your EpidBot account" | An EpidBot admin has to enable API access for the account |
-| "API key is no longer valid" right after linking worked | The deployment's auth layer doesn't accept API keys on the streaming endpoint yet — set `EPIDBOT_CHAT_TRANSPORT=rest`, which authenticates like any REST call and names the exact reason for every gate. Switch back to `ws` once the deployment accepts API keys on the stream |
+| "refused the stream (HTTP 404/401)" on every question | The proxy in front of EpidBot is not forwarding the WebSocket upgrade — forward `Upgrade`/`Connection` for `/api/v1/chat/stream` in its config, or set `EPIDBOT_CHAT_TRANSPORT=rest` as a fallback |
 | "Verify your e-mail address in EpidBot" | Chat needs a verified e-mail |
 | "Your EpidBot API key is no longer valid" | `/epidbot link` again with a new key |
 | "Interrupted — another message was sent from your EpidBot account" | The same EpidBot account was used elsewhere mid-question |
