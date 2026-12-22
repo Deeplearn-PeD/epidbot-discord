@@ -19,7 +19,7 @@ from ..core.turn_runner import (
     TurnResult,
     TurnSink,
 )
-from ..epidbot import EpidBotClient, EpidBotError
+from ..epidbot import EpidBotClient, EpidBotError, plot_path
 from ..i18n import tr
 from ..render.answer import render_answer
 from ..render.markdown import extract_images
@@ -105,7 +105,7 @@ class DiscordTurnSink(TurnSink):
             try:
                 plot = await self._client.fetch_plot(ref)
             except EpidBotError as error:
-                logger.warning("Could not download plot %s: %s", ref, error)
+                logger.warning("Could not download plot %s: %s", plot_path(ref) or "plot", error)
                 continue
             if plot is not None:
                 plots[ref] = plot

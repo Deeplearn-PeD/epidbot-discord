@@ -56,6 +56,7 @@ RETRY_BACKOFF_S = 0.5
 
 _PLOT_BY_NAME = re.compile(r"^/api/v1/sessions/plots/([^/?#]+)$")
 _PLOT_BY_ID = re.compile(r"^/api/v1/plots/(\d+)/file$")
+_FILE_DOWNLOAD = re.compile(r"^/api/v1/files/(\d+)/download$")
 _BARE_FILENAME = re.compile(r"^[\w.-]+\.(png|jpe?g|webp|gif)$", re.IGNORECASE)
 _CONTENT_DISPOSITION = re.compile(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', re.IGNORECASE)
 
@@ -73,8 +74,10 @@ def plot_path(ref: str) -> str | None:
     """Normalize an image reference found in an answer to an API path.
 
     Answers reference plots as ``/api/v1/sessions/plots/<file>``,
-    ``/api/v1/plots/<id>/file`` or, on the REST route, ``plots/<file>``.
-    Anything else (typically an external URL) yields ``None``.
+    ``/api/v1/plots/<id>/file``, ``/api/v1/files/<id>/download`` (an
+    agent-generated file) or, on the REST route, ``plots/<file>``. Query
+    strings — download tokens — are dropped: the normalized value is safe
+    to log. Anything else (typically an external URL) yields ``None``.
     """
     text = ref.strip().strip("<>")
     try:
@@ -82,7 +85,7 @@ def plot_path(ref: str) -> str | None:
     except ValueError:
         return None
     path = url.path
-    if _PLOT_BY_NAME.match(path) or _PLOT_BY_ID.match(path):
+    if _PLOT_BY_NAME.match(path) or _PLOT_BY_ID.match(path) or _FILE_DOWNLOAD.match(path):
         return path
     if not url.is_absolute() and (path.startswith("plots/") or _BARE_FILENAME.match(path)):
         name = path.rsplit("/", 1)[-1]
@@ -186,19 +189,30 @@ class EpidBotClient:
         return await self._request("POST", "/chat/images", data=form)
 
     async def fetch_plot(self, ref: str) -> DownloadedFile | None:
-        """Download a plot referenced by an answer, or ``None`` if unknown/gone."""
+        """Download a plot or agent file referenced by an answer.
+
+        ``None`` for references this client does not recognise or that no
+        longer exist. File links authenticate with the signed token from the
+        link itself — an API key is not accepted on that endpoint — so the
+        token rides on the request and never on a log line.
+        """
         path = plot_path(ref)
         if path is None:
             return None
-        status, body, headers = await self._exchange("GET", path)
+        status, body, headers = await self._exchange("GET", path, params=_download_token(ref, path))
         if status == 404:
             return None
         if status >= 400:
             raise error_from_http(status, _detail_of(body))
+        content_type = headers.get("Content-Type", "application/octet-stream").split(";")[0]
+        filename = _filename_from(headers, path)
+        file_id = _FILE_DOWNLOAD.match(path)
+        if file_id is not None and "." not in filename:
+            filename = f"epidbot-file-{file_id.group(1)}{_EXTENSIONS.get(content_type, '')}"
         return DownloadedFile(
             data=body,
-            filename=_filename_from(headers, path),
-            content_type=headers.get("Content-Type", "application/octet-stream").split(";")[0],
+            filename=filename,
+            content_type=content_type,
         )
 
     # -- HTTP plumbing ------------------------------------------------------
@@ -353,6 +367,30 @@ def _retry_after(headers: dict[str, str]) -> float | None:
         return max(0.0, float(value))
     except ValueError:
         return None
+
+
+#: Content types to filename extensions for files that serve without a name.
+_EXTENSIONS = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "text/csv": ".csv",
+    "application/pdf": ".pdf",
+    "application/json": ".json",
+    "text/plain": ".txt",
+}
+
+
+def _download_token(ref: str, path: str) -> dict[str, str]:
+    """The signed token of a file-download link, for the request query."""
+    if not _FILE_DOWNLOAD.match(path):
+        return {}
+    try:
+        token = dict(URL(ref.strip().strip("<>")).query).get("token")
+    except ValueError:
+        return {}
+    return {"token": token} if token else {}
 
 
 def _filename_from(headers: dict[str, str], path: str) -> str:

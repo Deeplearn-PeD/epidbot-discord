@@ -141,6 +141,8 @@ class FakeEpidBot:
         #: ``(method, path)`` entries: kill the client's connection instead of
         #: answering, once (what a stale keep-alive connection looks like).
         self.drop_once: set[tuple[str, str]] = set()
+        #: Agent-generated files: id -> (data, filename, mime, signed token).
+        self.files: dict[int, tuple[bytes, str, str, str]] = {}
         self._jobs: dict[str, dict[str, Any]] = {}
         self._plots: dict[str, tuple[bytes, str]] = {}
         self._plot_ids: dict[int, str] = {}
@@ -169,6 +171,7 @@ class FakeEpidBot:
                 web.post("/api/v1/chat/images", self._chat_image),
                 web.get("/api/v1/sessions/plots/{name}", self._plot_by_name),
                 web.get("/api/v1/plots/{pid}/file", self._plot_by_id),
+                web.get("/api/v1/files/{fid}/download", self._file_download),
                 web.get("/api/v1/chat/stream", self._stream),
                 # Not EpidBot: Discord's answer to "who am I", for `check`.
                 web.get("/api/v10/users/@me", self._discord_me),
@@ -390,6 +393,23 @@ class FakeEpidBot:
             return self._refused(404, "Plot not found")
         data, content_type = entry
         return web.Response(body=data, content_type=content_type)
+
+    async def _file_download(self, request: web.Request) -> web.Response:
+        fid = int(request.match_info["fid"])
+        entry = self.files.get(fid)
+        if entry is None:
+            return web.json_response({"detail": "Download link not found"}, status=404)
+        data, filename, mime_type, token = entry
+        if request.query.get("token") != token:
+            return web.json_response(
+                {"detail": "A valid download token or owner authentication is required"},
+                status=401,
+            )
+        return web.Response(
+            body=data,
+            content_type=mime_type,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     async def _plot_by_name(self, request: web.Request) -> web.Response:
         return await self._serve_plot(request, request.match_info["name"])

@@ -150,3 +150,23 @@ def test_unterminated_fence_is_treated_as_code():
         ("a", False),
         ("```py", True),
     ]
+
+
+def test_file_download_links_keep_labels_and_extract_refs():
+    text = (
+        "📥 [Download do gráfico (PNG)](/api/v1/files/3/download?token=tok123) · "
+        "[Série mensal (CSV)](/api/v1/files/2/download?token=tok456)"
+    )
+    cleaned, refs = extract_images(text)
+    assert refs == [
+        "/api/v1/files/3/download?token=tok123",
+        "/api/v1/files/2/download?token=tok456",
+    ]
+    assert cleaned == "📥 Download do gráfico (PNG) · Série mensal (CSV)"
+    assert "tok123" not in cleaned and "tok456" not in cleaned
+
+
+def test_plain_links_are_left_alone():
+    text = "[fonte](https://example.org/data) e [notas](notes.md)"
+    cleaned, refs = extract_images(text)
+    assert refs == [] and cleaned == text

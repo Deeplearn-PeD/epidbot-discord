@@ -25,6 +25,7 @@ MAX_LISTED_CELL = 160
 MAX_LISTED_ROWS = 8
 
 _IMAGE = re.compile(r"!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+\"[^\"]*\")?\s*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+\"[^\"]*\")?\s*\)")
 _IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _INLINE_CODE = re.compile(r"`[^`\n]+`")
@@ -107,19 +108,31 @@ def extract_images(text: str) -> tuple[str, list[str]]:
     """Remove EpidBot plot references from ``text``; return it and the refs.
 
     Image markdown pointing at an EpidBot plot is removed (the plots are
-    attached as files instead); other images collapse to their URL. Images
-    inside code are left alone.
+    attached as files instead); other images collapse to their URL.
+    Download links for agent-generated files (``[label](/api/v1/files/…)``)
+    keep their label as plain text and hand the reference to the caller,
+    which attaches the file. Images inside code are left alone.
     """
     refs: list[str] = []
 
-    def replace(match: re.Match[str]) -> str:
+    def replace_image(match: re.Match[str]) -> str:
         url = match.group(1).strip("<>")
         if plot_path(url) is not None:
             refs.append(url)
             return ""
         return url
 
-    cleaned = map_prose(text, lambda prose: _IMG_TAG.sub("", _IMAGE.sub(replace, prose)))
+    def replace_link(match: re.Match[str]) -> str:
+        url = match.group(2).strip("<>")
+        if plot_path(url) is not None:
+            refs.append(url)
+            return match.group(1)  # the human-readable label stays
+        return match.group(0)
+
+    cleaned = map_prose(
+        text,
+        lambda prose: _IMG_TAG.sub("", _LINK.sub(replace_link, _IMAGE.sub(replace_image, prose))),
+    )
     return _BLANK_LINES.sub("\n\n", cleaned).strip(), refs
 
 

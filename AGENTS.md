@@ -69,6 +69,7 @@ Verified in EpidBot's source; if one changes, the consequence changes too.
 | The socket also carries other sessions' events and the leftovers of a superseded turn. | `epidbot/ws_transport.py` filters them; the fake reproduces that chatter. |
 | The production nginx forwards the WebSocket upgrade for `/api/v1/chat/stream` (location added 2026-12-22); EpidBot ≥ 2.11 reads `?api_key=` once the socket opens. Proxies that strip upgrades fail the handshake with an HTTP 404/401 before the app sees it. | `ws` is the default and works against production; `rest` is the fallback for deployments without upgrade forwarding — the client sends the key as headers *and* query either way. |
 | Sessions belong to the user and show up in the web app at `/chat/<id>`. | A conversation binds to one session named `[Discord] <title>`; answers link to it. |
+| Agent-generated files arrive as token-signed links (`/api/v1/files/<id>/download?token=…`) — API keys are not accepted on that endpoint, and links expire. | The renderer keeps the label, downloads with the link's own token and attaches the file; the token is dropped from the normalized ref and never logged. |
 
 Discord's rules that shape the code:
 

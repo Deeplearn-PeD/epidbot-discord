@@ -242,3 +242,25 @@ def test_only_safe_resends_are_retried():
     assert _may_retry("GET", EpidBotTransportError("reset"))  # a read: always safe
     assert not _may_retry("POST", EpidBotTransportError("reset"))  # may have arrived
     assert _may_retry("POST", never_left)  # provably never reached EpidBot
+
+
+async def test_file_download_links_are_fetched_with_their_token(fake, http):
+    fake.files[3] = (b"png-bytes", "figura.png", "image/png", "signed-token")
+    client = _client(fake, http)
+
+    got = await client.fetch_plot("/api/v1/files/3/download?token=signed-token")
+    assert got.filename == "figura.png" and got.data == b"png-bytes"
+
+    with pytest.raises(EpidBotAuthError):  # a wrong token is refused
+        await client.fetch_plot("/api/v1/files/3/download?token=other")
+    assert await client.fetch_plot("/api/v1/files/99/download?token=signed-token") is None
+
+
+def test_plot_path_normalizes_file_links_and_drops_tokens():
+    assert plot_path("/api/v1/files/3/download?token=abc") == "/api/v1/files/3/download"
+    assert plot_path("/api/v1/files/3/download") == "/api/v1/files/3/download"
+    assert (
+        plot_path("https://api.epidbot.kwar-ai.com.br/api/v1/files/3/download?token=abc")
+        == "/api/v1/files/3/download"
+    )
+    assert plot_path("/api/v1/files/abc/download") is None
